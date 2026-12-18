@@ -23,6 +23,11 @@ updates:
       - /demo/fake-slack
     schedule:
       interval: weekly
+    ignore:
+      # Python minor upgrades are a deliberate change (CI matrix, requires-python),
+      # not a routine bump. Patch releases and digest refreshes still come through.
+      - dependency-name: python
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
 
   - package-ecosystem: docker-compose
     directory: /demo
