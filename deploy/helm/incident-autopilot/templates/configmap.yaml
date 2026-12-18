@@ -1,0 +1,39 @@
+{{- $c := .Values.config -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "ia.fullname" . }}
+  labels:
+    {{- include "ia.labels" . | nindent 4 }}
+data:
+  AUTOPILOT_PUBLIC_URL: {{ $c.publicUrl | quote }}
+  AUTOPILOT_DRY_RUN: {{ $c.dryRun | quote }}
+  AUTOPILOT_ACTION_ALLOWLIST: {{ $c.actionAllowlist | quote }}
+  AUTOPILOT_APPROVAL_REQUIRED_ACTIONS: {{ $c.approvalRequiredActions | quote }}
+  AUTOPILOT_COOLDOWN_SECONDS: {{ $c.cooldownSeconds | quote }}
+  AUTOPILOT_RATE_LIMIT_WINDOW_SECONDS: {{ $c.rateLimitWindowSeconds | quote }}
+  AUTOPILOT_RATE_LIMIT_MAX_ACTIONS: {{ $c.rateLimitMaxActions | quote }}
+  AUTOPILOT_MAX_TARGETS_PER_INCIDENT: {{ $c.maxTargetsPerIncident | quote }}
+  AUTOPILOT_GLOBAL_MAX_ACTIONS_PER_WINDOW: {{ $c.globalMaxActionsPerWindow | quote }}
+  AUTOPILOT_MAX_SCALE_REPLICAS: {{ $c.maxScaleReplicas | quote }}
+  AUTOPILOT_HTTP_ACTION_ALLOWED_HOSTS: {{ $c.httpActionAllowedHosts | quote }}
+  AUTOPILOT_GROUP_BY: {{ $c.groupBy | quote }}
+  AUTOPILOT_LOG_LEVEL: {{ $c.logLevel | quote }}
+  AUTOPILOT_K8S_ALLOWED_NAMESPACES: {{ join "," .Values.rbac.targetNamespaces | quote }}
+  {{- if .Values.runbooks }}
+  AUTOPILOT_RUNBOOKS_DIR: /etc/incident-autopilot/runbooks
+  {{- end }}
+{{- if .Values.runbooks }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "ia.fullname" . }}-runbooks
+  labels:
+    {{- include "ia.labels" . | nindent 4 }}
+data:
+  {{- range $name, $body := .Values.runbooks }}
+  {{ $name }}: |
+    {{- $body | nindent 4 }}
+  {{- end }}
+{{- end }}

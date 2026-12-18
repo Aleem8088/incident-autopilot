@@ -1,0 +1,32 @@
+# Values used by `helm lint` / `helm template` in CI and by the kind smoke test.
+# Throwaway values only.
+replicaCount: 1
+image:
+  repository: incident-autopilot
+  tag: dev
+  pullPolicy: Never
+secrets:
+  databaseUrl: "sqlite:////tmp/incident-autopilot.db"
+  webhookToken: "kind-webhook-token-not-secret"
+  apiToken: "kind-api-token-not-secret"
+config:
+  dryRun: false
+  actionAllowlist: "kubernetes.rollout_restart"
+rbac:
+  targetNamespaces: ["demo"]
+podDisruptionBudget:
+  enabled: false
+serviceMonitor:
+  enabled: true
+runbooks:
+  restart.yaml: |
+    name: restart-on-crashloop
+    match:
+      labels:
+        alertname: DemoCrashLooping
+    steps:
+      - name: rollout restart
+        action: kubernetes.rollout_restart
+        params:
+          namespace: "{{ labels.namespace }}"
+          deployment: "{{ labels.deployment }}"

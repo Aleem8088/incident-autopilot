@@ -1,0 +1,198 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  UV_VERSION: "0.14.0"
+  UV_FROZEN: "1"
+  PYTHONUNBUFFERED: "1"
+
+jobs:
+  lint:
+    name: lint, types, runbooks, migrations
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: "3.12"
+          enable-cache: false
+      - run: uv sync
+      - name: ruff
+        run: |
+          uv run ruff check --output-format=github .
+          uv run ruff format --check .
+      - name: mypy
+        run: uv run mypy
+      - name: validate runbooks
+        run: uv run incident-autopilot validate-runbooks runbooks
+      - name: migrations match models
+        env:
+          AUTOPILOT_DATABASE_URL: sqlite:///${{ runner.temp }}/migcheck.db
+        run: |
+          uv run alembic upgrade head
+          uv run alembic check
+
+  test:
+    name: test (py${{ matrix.python }}, ${{ matrix.db }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { python: "3.12", db: sqlite }
+          - { python: "3.13", db: sqlite }
+          - { python: "3.12", db: postgres }
+    services:
+      postgres:
+        image: postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+        env:
+          POSTGRES_PASSWORD: ci-only
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 3s --health-timeout 3s --health-retries 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: ${{ matrix.python }}
+          enable-cache: false
+      - run: uv sync
+      - name: pytest
+        env:
+          AUTOPILOT_TEST_DATABASE_URL: ${{ matrix.db == 'postgres' && 'postgresql+psycopg://postgres:ci-only@localhost:5432/postgres' || '' }}
+        run: uv run pytest --cov --cov-report=term-missing
+
+  helm:
+    name: helm lint + kubeconform
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.3
+      - name: helm lint
+        run: helm lint deploy/helm/incident-autopilot -f deploy/helm/incident-autopilot/ci/test-values.yaml --strict
+      - name: kubeconform
+        run: |
+          helm template ia deploy/helm/incident-autopilot \
+            -f deploy/helm/incident-autopilot/ci/test-values.yaml --set serviceMonitor.enabled=false \
+            > "$RUNNER_TEMP/rendered.yaml"
+          docker run --rm -v "$RUNNER_TEMP:/work:ro" \
+            ghcr.io/yannh/kubeconform:v0.8.0@sha256:faffaf43f95aa6425306e1ab8d6fcad72acb9049158f38e574c085ea1ec0f64e \
+            -strict -summary /work/rendered.yaml
+
+  image:
+    name: container image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: build
+        run: docker build -t incident-autopilot:ci .
+      - name: runs as non-root and the CLI works
+        run: |
+          test "$(docker run --rm --entrypoint id incident-autopilot:ci -u)" = "10001"
+          docker run --rm incident-autopilot:ci validate-runbooks /app/runbooks
+
+  kind:
+    name: kind smoke (helm install + real rollout restart)
+    needs: [helm, image]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.3
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          cluster_name: ia
+      - name: build and load the image
+        run: |
+          docker build -t incident-autopilot:dev .
+          kind load docker-image incident-autopilot:dev --name ia
+      - name: target workload
+        run: |
+          kubectl create namespace demo
+          kubectl -n demo create deployment web --image=registry.k8s.io/pause:3.10
+          kubectl -n demo rollout status deployment/web --timeout=120s
+      - name: install the chart
+        run: |
+          helm install ia deploy/helm/incident-autopilot -n autopilot --create-namespace \
+            -f deploy/helm/incident-autopilot/ci/test-values.yaml \
+            --set serviceMonitor.enabled=false --wait --timeout 3m
+      - name: send an alert and expect a real rollout restart
+        run: bash scripts/kind-smoke.sh
+      - name: diagnostics
+        if: failure()
+        run: |
+          kubectl -n autopilot get pods -o wide
+          kubectl -n autopilot logs deploy/ia-incident-autopilot --all-containers --tail=200
+          kubectl -n demo get deploy web -o yaml
+
+  e2e:
+    name: e2e (compose demo)
+    needs: [lint, test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: start the stack
+        run: docker compose -f demo/docker-compose.yml up -d --build --wait --wait-timeout 180
+      - name: run the scripted demo (dry-run mode)
+        run: python3 demo/run_demo.py --timeout 300
+      - name: dump logs
+        if: failure()
+        run: docker compose -f demo/docker-compose.yml logs --no-color --timestamps
+      - name: upload postmortem
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: demo-postmortem
+          path: demo/out/
+          if-no-files-found: warn
+          retention-days: 14
+      - name: stop
+        if: always()
+        run: docker compose -f demo/docker-compose.yml down -v

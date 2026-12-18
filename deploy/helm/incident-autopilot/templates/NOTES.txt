@@ -1,0 +1,8 @@
+incident-autopilot is running as {{ include "ia.fullname" . }} in {{ .Release.Namespace }}.
+
+Point an Alertmanager webhook receiver at:
+  http://{{ include "ia.fullname" . }}.{{ .Release.Namespace }}.svc:{{ .Values.service.port }}/api/v1/alertmanager
+with `authorization: {type: Bearer, credentials_file: <file holding the webhook token>}`.
+
+Dry run is {{ if .Values.config.dryRun }}ON: runbook actions are only recorded{{ else }}OFF: allowlisted actions will really run{{ end }}.
+Kubernetes actions are limited to namespaces: {{ default "(none)" (join ", " .Values.rbac.targetNamespaces) }}

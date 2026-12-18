@@ -1,0 +1,83 @@
+replicaCount: 2
+
+image:
+  # No image is published from this repo; build it (make image) and push/load it yourself.
+  repository: incident-autopilot
+  tag: ""          # defaults to .Chart.AppVersion
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+# Secrets: either point at an existing Secret with the keys below, or let the chart
+# create one from `secrets.*` (fine for testing; use an external secret store for real).
+existingSecret: ""
+secretKeys:
+  databaseUrl: database-url
+  webhookToken: webhook-token
+  apiToken: api-token
+  slackWebhookUrl: slack-webhook-url
+secrets:
+  databaseUrl: ""
+  webhookToken: ""
+  apiToken: ""
+  slackWebhookUrl: ""
+
+# Plain (non-secret) settings, passed as AUTOPILOT_* environment variables.
+config:
+  publicUrl: "http://incident-autopilot.example.internal"
+  dryRun: true
+  actionAllowlist: "http.request,kubernetes.rollout_restart"
+  approvalRequiredActions: "kubernetes.scale"
+  cooldownSeconds: 300
+  rateLimitWindowSeconds: 3600
+  rateLimitMaxActions: 3
+  maxTargetsPerIncident: 2
+  globalMaxActionsPerWindow: 10
+  maxScaleReplicas: 10
+  httpActionAllowedHosts: ""
+  groupBy: "alertname,namespace,service"
+  logLevel: INFO
+
+# Runbooks as filename -> YAML content. Empty means use the examples baked into the image.
+runbooks: {}
+
+rbac:
+  create: true
+  # Namespaces the service may restart/scale deployments in. Also becomes
+  # AUTOPILOT_K8S_ALLOWED_NAMESPACES, so the app allowlist and RBAC never disagree.
+  targetNamespaces: []
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+migrations:
+  # Runs `incident-autopilot migrate` in an init container. Concurrent runs are safe
+  # on Postgres: migrations take an advisory lock.
+  enabled: true
+
+service:
+  type: ClusterIP
+  port: 8080
+
+serviceMonitor:
+  enabled: false
+  interval: 30s
+  labels: {}
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    memory: 256Mi
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

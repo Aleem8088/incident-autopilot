@@ -1,0 +1,65 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "ia.fullname" . }}
+  labels:
+    {{- include "ia.labels" . | nindent 4 }}
+spec:
+  type: {{ .Values.service.type }}
+  ports:
+    - name: http
+      port: {{ .Values.service.port }}
+      targetPort: http
+  selector:
+    {{- include "ia.selectorLabels" . | nindent 4 }}
+{{- if not .Values.existingSecret }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ include "ia.fullname" . }}
+  labels:
+    {{- include "ia.labels" . | nindent 4 }}
+type: Opaque
+stringData:
+  {{ .Values.secretKeys.databaseUrl }}: {{ required "secrets.databaseUrl is required (or set existingSecret)" .Values.secrets.databaseUrl | quote }}
+  {{ .Values.secretKeys.webhookToken }}: {{ required "secrets.webhookToken is required (or set existingSecret)" .Values.secrets.webhookToken | quote }}
+  {{ .Values.secretKeys.apiToken }}: {{ required "secrets.apiToken is required (or set existingSecret)" .Values.secrets.apiToken | quote }}
+  {{- with .Values.secrets.slackWebhookUrl }}
+  {{ $.Values.secretKeys.slackWebhookUrl }}: {{ . | quote }}
+  {{- end }}
+{{- end }}
+{{- if .Values.podDisruptionBudget.enabled }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "ia.fullname" . }}
+  labels:
+    {{- include "ia.labels" . | nindent 4 }}
+spec:
+  minAvailable: {{ .Values.podDisruptionBudget.minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "ia.selectorLabels" . | nindent 6 }}
+{{- end }}
+{{- if .Values.serviceMonitor.enabled }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "ia.fullname" . }}
+  labels:
+    {{- include "ia.labels" . | nindent 4 }}
+    {{- with .Values.serviceMonitor.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "ia.selectorLabels" . | nindent 6 }}
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: {{ .Values.serviceMonitor.interval }}
+{{- end }}
