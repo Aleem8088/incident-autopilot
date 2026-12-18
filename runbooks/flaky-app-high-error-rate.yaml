@@ -1,0 +1,22 @@
+# Used by the docker compose demo.
+# Step 1 calls the app's own "reset to known-good config" endpoint (allowed automatically).
+# Step 2 restarts the deployment, but only after a human approves it.
+name: flaky-app-high-error-rate
+description: Reset flaky-app's runtime config, then (with approval) restart it.
+match:
+  labels:
+    alertname: FlakyAppHighErrorRate
+  severities: [sev1, sev2]
+steps:
+  - name: reset runtime config to known-good
+    action: http.request
+    params:
+      method: POST
+      url: "http://{{ labels.service }}:8000/admin/reset"
+      expect_status: [200]
+  - name: restart the deployment
+    action: kubernetes.rollout_restart
+    requires_approval: true
+    params:
+      namespace: "{{ labels.namespace }}"
+      deployment: "{{ labels.deployment }}"

@@ -1,0 +1,18 @@
+# Example: scale out on sustained latency. kubernetes.scale is in the default
+# AUTOPILOT_APPROVAL_REQUIRED_ACTIONS, so this always waits for a human, and the
+# replica count is capped by AUTOPILOT_MAX_SCALE_REPLICAS.
+name: latency-scale-out
+description: Scale a deployment out when p99 latency stays high.
+match:
+  labels:
+    alertname: HighRequestLatency
+  labels_regex:
+    namespace: "prod-.*"
+  severities: [sev1, sev2]
+steps:
+  - name: scale to 6 replicas
+    action: kubernetes.scale
+    params:
+      namespace: "{{ labels.namespace }}"
+      deployment: "{{ labels.deployment }}"
+      replicas: 6

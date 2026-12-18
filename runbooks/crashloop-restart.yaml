@@ -1,0 +1,18 @@
+# Example for clusters running kube-state-metrics / kubernetes-mixin alerts.
+# Forced to dry-run at the step level until someone has watched it behave in production;
+# a step can force dry-run on, but can never force it off when the service runs dry.
+name: crashloop-restart
+description: Rollout-restart a deployment whose pods are crash looping.
+match:
+  labels:
+    alertname: KubePodCrashLooping
+  labels_regex:
+    namespace: "(staging|prod)-.*"
+    deployment: ".+"
+steps:
+  - name: rollout restart
+    action: kubernetes.rollout_restart
+    dry_run: true
+    params:
+      namespace: "{{ labels.namespace }}"
+      deployment: "{{ labels.deployment }}"
