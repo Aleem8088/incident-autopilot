@@ -1,0 +1,25 @@
+# Short intervals so the demo finishes in a couple of minutes. Not production values.
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+
+rule_files:
+  - /etc/prometheus/rules.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
+
+scrape_configs:
+  - job_name: flaky-app
+    static_configs:
+      - targets: ["flaky-app:8000"]
+        # In Kubernetes these would come from service discovery relabelling.
+        labels:
+          namespace: demo
+          service: flaky-app
+          deployment: flaky-app
+  - job_name: incident-autopilot
+    static_configs:
+      - targets: ["autopilot:8080"]

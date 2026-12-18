@@ -1,0 +1,25 @@
+groups:
+  - name: flaky-app
+    rules:
+      - alert: FlakyAppHighErrorRate
+        expr: |
+          (
+            sum by (namespace, service, deployment) (rate(demo_http_requests_total{code=~"5.."}[30s]))
+            /
+            sum by (namespace, service, deployment) (rate(demo_http_requests_total[30s]))
+          ) > 0.2
+        for: 15s
+        labels:
+          severity: critical
+        annotations:
+          summary: "flaky-app is failing {{ $value | humanizePercentage }} of requests"
+          runbook_url: "https://github.com/Aleem8088/incident-autopilot/blob/main/runbooks/flaky-app-high-error-rate.yaml"
+
+  - name: incident-autopilot
+    rules:
+      - alert: IncidentAutopilotRemediationFailing
+        expr: sum(increase(incident_autopilot_remediation_actions_total{result="failed"}[15m])) > 3
+        labels:
+          severity: warning
+        annotations:
+          summary: "incident-autopilot remediation actions are failing"

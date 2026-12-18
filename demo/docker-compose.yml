@@ -1,0 +1,84 @@
+# Local demo: Prometheus -> Alertmanager -> incident-autopilot -> fake Slack.
+# All tokens and passwords here are demo values, not secrets.
+name: incident-autopilot-demo
+
+services:
+  postgres:
+    image: postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+    environment:
+      POSTGRES_USER: autopilot
+      POSTGRES_PASSWORD: autopilot-demo
+      POSTGRES_DB: autopilot
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U autopilot -d autopilot"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  autopilot:
+    build:
+      context: ..
+    image: incident-autopilot:dev
+    command: ["serve", "--migrate"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      AUTOPILOT_DATABASE_URL: postgresql+psycopg://autopilot:autopilot-demo@postgres:5432/autopilot
+      AUTOPILOT_WEBHOOK_TOKEN: demo-webhook-token-not-a-secret
+      AUTOPILOT_API_TOKEN: demo-api-token-not-a-secret
+      AUTOPILOT_PUBLIC_URL: http://localhost:8080
+      AUTOPILOT_DRY_RUN: ${AUTOPILOT_DRY_RUN:-true}
+      AUTOPILOT_ACTION_ALLOWLIST: http.request,kubernetes.rollout_restart
+      AUTOPILOT_HTTP_ACTION_ALLOWED_HOSTS: flaky-app
+      AUTOPILOT_K8S_ALLOWED_NAMESPACES: demo
+      AUTOPILOT_SLACK_WEBHOOK_URL: http://fake-slack:9000/services/demo
+    ports:
+      - "127.0.0.1:8080:8080"
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+
+  flaky-app:
+    build:
+      context: flaky-app
+    image: incident-autopilot-flaky-app:dev
+    ports:
+      - "127.0.0.1:8000:8000"
+    read_only: true
+    cap_drop: [ALL]
+
+  fake-slack:
+    build:
+      context: fake-slack
+    image: incident-autopilot-fake-slack:dev
+    environment:
+      FAIL_FIRST_ATTEMPT: "1"
+    ports:
+      - "127.0.0.1:9000:9000"
+    read_only: true
+    cap_drop: [ALL]
+
+  prometheus:
+    image: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/rules.yml:/etc/prometheus/rules.yml:ro
+    ports:
+      - "127.0.0.1:9090:9090"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9090/-/ready"]
+      interval: 5s
+      retries: 20
+
+  alertmanager:
+    image: prom/alertmanager:v0.35.1@sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36
+    volumes:
+      - ./alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - ./alertmanager/webhook-token:/etc/alertmanager/webhook-token:ro
+    ports:
+      - "127.0.0.1:9093:9093"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9093/-/ready"]
+      interval: 5s
+      retries: 20
