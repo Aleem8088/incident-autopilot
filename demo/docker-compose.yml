@@ -12,8 +12,9 @@ services:
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U autopilot -d autopilot"]
       interval: 3s
-      timeout: 3s
+      timeout: 5s
       retries: 20
+      start_period: 120s
 
   autopilot:
     build:
