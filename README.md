@@ -183,7 +183,13 @@ demo, so an approved restart in live mode would be recorded as `failed`.
 
 While it runs: API on <http://localhost:8080/docs>, Prometheus on :9090, Alertmanager on
 :9093, fake Slack messages on <http://localhost:9000/messages>. The demo API token is
-`demo-api-token-not-a-secret`.
+`demo-api-token-not-a-secret`. If those ports are taken, set `DEMO_API_PORT`,
+`DEMO_FLAKY_PORT`, `DEMO_SLACK_PORT`, `DEMO_PROMETHEUS_PORT` and `DEMO_ALERTMANAGER_PORT`
+for both `docker compose` and `run_demo.py`.
+
+On a GitHub-hosted runner the scripted demo takes about 45 seconds from injecting failures
+to the drafted postmortem (from the CI logs of December 2026). On my busy Windows laptop
+the stack itself took several minutes to become healthy.
 
 ```bash
 curl -s -H "Authorization: Bearer demo-api-token-not-a-secret" localhost:8080/api/v1/incidents

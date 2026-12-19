@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 import urllib.error
@@ -25,11 +26,17 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-API = "http://localhost:8080"
-FLAKY = "http://localhost:8000"
-SLACK = "http://localhost:9000"
-PROM = "http://localhost:9090"
-AM = "http://localhost:9093"
+
+def _local(env: str, default: int) -> str:
+    return f"http://localhost:{os.environ.get(env, default)}"
+
+
+# Same variables (and defaults) as the host ports in docker-compose.yml.
+API = _local("DEMO_API_PORT", 8080)
+FLAKY = _local("DEMO_FLAKY_PORT", 8000)
+SLACK = _local("DEMO_SLACK_PORT", 9000)
+PROM = _local("DEMO_PROMETHEUS_PORT", 9090)
+AM = _local("DEMO_ALERTMANAGER_PORT", 9093)
 API_TOKEN = "demo-api-token-not-a-secret"  # noqa: S105 - demo value from docker-compose.yml
 ALERT = "FlakyAppHighErrorRate"
 
