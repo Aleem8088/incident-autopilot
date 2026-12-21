@@ -1,0 +1,333 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 880" width="1200" height="880" font-family="-apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif">
+<title>How incident-autopilot works: animated data flow</title>
+<desc>Nine steps, one 14 second loop. 1: flaky-app starts failing; Prometheus scrapes it and fires FlakyAppHighErrorRate after 15 seconds above a 20 percent 5xx ratio. 2: Alertmanager posts the alert to the webhook receiver with a bearer token; duplicates are dropped by fingerprint and startsAt. 3: the alert is grouped into one open incident by alertname, namespace and service and written to the timeline (state TRIGGERED). 4: a Slack-style webhook is notified; the first attempt gets HTTP 503 and the retry succeeds; the on-call acknowledges. 5: the runbook engine matches a YAML runbook on labels and severity. 6: guardrails check each step: validation and allowlist, approval, cooldown and rate limit, blast radius, dry run; a step that fails a check is blocked, logged and halts the runbook. 7: allowed actions run: an HTTP POST to /admin/reset on flaky-app, and after approval a Kubernetes rollout restart. 8: the alert resolves, Alertmanager sends the resolve and the incident resolves itself. 9: a postmortem draft with MTTA and MTTR is generated.</desc>
+<defs>
+<style>
+.title{font-size:34px;font-weight:800;fill:#111827}
+.accent{fill:#dc2626}
+.subtitle{font-size:15px;fill:#4b5563}
+.ct{font-size:14px;font-weight:700;fill:#fff}
+.tx{font-size:11.5px;fill:#374151}
+.mono{font-size:11px;fill:#374151;font-family:Consolas,'SF Mono',Menlo,monospace}
+.lbl{font-size:11px;fill:#374151;font-weight:600}
+.zl{font-size:12px;font-weight:700;letter-spacing:.06em}
+.chip{font-size:11px;font-weight:700;text-anchor:middle}
+.alert{fill:none;stroke:#dc2626;stroke-width:2.2;stroke-dasharray:7 5;animation:dash 1s linear infinite}
+.int{fill:none;stroke:#4b5563;stroke-width:1.9;stroke-dasharray:4 4;animation:dash 1.4s linear infinite}
+.fix{fill:none;stroke:#16a34a;stroke-width:2.2;stroke-dasharray:7 5;animation:dash 1s linear infinite}
+.res{fill:none;stroke:#2563eb;stroke-width:2.2;stroke-dasharray:7 5;animation:dash 1s linear infinite}
+.blk{fill:none;stroke:#ea580c;stroke-width:2.2;stroke-dasharray:3 4;animation:dash 1.2s linear infinite}
+@keyframes dash{to{stroke-dashoffset:-24}}
+.badge{fill:#dc2626}
+.bt{font-size:13px;font-weight:800;fill:#fff;text-anchor:middle;dominant-baseline:central}
+.tl{font-size:11px;fill:#374151;text-anchor:middle}
+.lg{font-size:12px;fill:#374151}
+.foot{font-size:11px;fill:#6b7280}
+</style>
+<marker id="mA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#dc2626"/></marker>
+<marker id="mI" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#4b5563"/></marker>
+<marker id="mF" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#16a34a"/></marker>
+<marker id="mR" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2563eb"/></marker>
+<marker id="mB" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#ea580c"/></marker>
+<filter id="sh" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#000" flood-opacity="0.12"/></filter>
+<radialGradient id="gA"><stop offset="0" stop-color="#fff"/><stop offset=".45" stop-color="#ef4444"/><stop offset="1" stop-color="#ef4444" stop-opacity="0"/></radialGradient>
+<radialGradient id="gI"><stop offset="0" stop-color="#fff"/><stop offset=".45" stop-color="#6b7280"/><stop offset="1" stop-color="#6b7280" stop-opacity="0"/></radialGradient>
+<radialGradient id="gF"><stop offset="0" stop-color="#fff"/><stop offset=".45" stop-color="#22c55e"/><stop offset="1" stop-color="#22c55e" stop-opacity="0"/></radialGradient>
+<radialGradient id="gR"><stop offset="0" stop-color="#fff"/><stop offset=".45" stop-color="#3b82f6"/><stop offset="1" stop-color="#3b82f6" stop-opacity="0"/></radialGradient>
+</defs>
+<rect width="1200" height="880" fill="#fff"/>
+<text x="40" y="58" class="title">How <tspan class="accent">incident-autopilot</tspan> works</text>
+<text x="40" y="86" class="subtitle">From a Prometheus alert to a guarded fix and a postmortem draft, with every decision written to the incident timeline.</text>
+<text x="1160" y="58" class="foot" text-anchor="end">github.com/Aleem8088/incident-autopilot</text>
+<rect x="20" y="108" width="236" height="588" rx="14" fill="#fffbeb"/>
+<text x="34" y="132" class="zl" fill="#b45309">MONITORED STACK</text>
+<rect x="304" y="108" width="584" height="588" rx="14" fill="#f0f9ff"/>
+<text x="318" y="132" class="zl" fill="#0369a1">INCIDENT-AUTOPILOT (FASTAPI)</text>
+<rect x="928" y="108" width="252" height="588" rx="14" fill="#fdf2f8"/>
+<text x="942" y="132" class="zl" fill="#9d174d">OUTSIDE THE SERVICE</text>
+<g filter="url(#sh)">
+<rect x="36" y="148" width="204" height="124" rx="12" fill="#fff" stroke="#6366f1" stroke-width="2"/>
+<rect x="36" y="148" width="204" height="28" rx="12" fill="#6366f1"/><rect x="36" y="162" width="204" height="14" fill="#6366f1"/>
+<text x="138.0" y="167" class="ct" text-anchor="middle">flaky-app</text>
+</g>
+<g transform="translate(50,188)" fill="none" stroke="#6366f1" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="0" y="2" width="36" height="28" rx="4"/><path d="M0 10 H36"/><circle cx="5" cy="6" r="1"/><path d="M8 22 L14 16 L19 20 L28 13"/></g>
+<text x="96" y="200" class="tx">Demo service whose</text>
+<text x="96" y="216" class="tx">chaos endpoint fails</text>
+<text x="96" y="232" class="tx">60% of requests</text>
+<g opacity="1"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="1;0" keyTimes="0;0.66"/><rect x="63.0" y="245" width="150" height="18" rx="9" fill="#fee2e2"/><text x="138.0" y="258" class="chip" fill="#b91c1c">error_rate 0.6</text></g>
+<g opacity="0"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="0;1" keyTimes="0;0.66"/><rect x="63.0" y="245" width="150" height="18" rx="9" fill="#dcfce7"/><text x="138.0" y="258" class="chip" fill="#15803d">reset: error_rate 0</text></g>
+<g filter="url(#sh)">
+<rect x="36" y="328" width="204" height="124" rx="12" fill="#fff" stroke="#f59e0b" stroke-width="2"/>
+<rect x="36" y="328" width="204" height="28" rx="12" fill="#f59e0b"/><rect x="36" y="342" width="204" height="14" fill="#f59e0b"/>
+<text x="138.0" y="347" class="ct" text-anchor="middle">Prometheus</text>
+</g>
+<g transform="translate(50,368)" fill="none" stroke="#f59e0b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 32 H36"/><rect x="5" y="18" width="6" height="12"/><rect x="15" y="10" width="6" height="20"/><rect x="25" y="3" width="6" height="27"/></g>
+<text x="96" y="380" class="tx">Scrapes every 5s;</text>
+<text x="96" y="396" class="tx">5xx ratio &gt; 0.2</text>
+<text x="96" y="412" class="tx">for 15s fires</text>
+<g opacity="1"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="1;0" keyTimes="0;0.055"/><rect x="63.0" y="425" width="150" height="18" rx="9" fill="#fef3c7"/><text x="138.0" y="438" class="chip" fill="#92400e">PENDING</text></g>
+<g opacity="0"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.055;0.74"/><rect x="63.0" y="425" width="150" height="18" rx="9" fill="#fee2e2"/><text x="138.0" y="438" class="chip" fill="#b91c1c">FIRING</text></g>
+<g opacity="0"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="0;1" keyTimes="0;0.74"/><rect x="63.0" y="425" width="150" height="18" rx="9" fill="#f3f4f6"/><text x="138.0" y="438" class="chip" fill="#374151">INACTIVE</text></g>
+<g filter="url(#sh)">
+<rect x="36" y="508" width="204" height="124" rx="12" fill="#fff" stroke="#f59e0b" stroke-width="2"/>
+<rect x="36" y="508" width="204" height="28" rx="12" fill="#f59e0b"/><rect x="36" y="522" width="204" height="14" fill="#f59e0b"/>
+<text x="138.0" y="527" class="ct" text-anchor="middle">Alertmanager</text>
+</g>
+<g transform="translate(50,548)" fill="none" stroke="#f59e0b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 24 V15 A10 10 0 0 1 28 15 V24 L31 28 H5 Z"/><path d="M15 31 A3 3 0 0 0 21 31"/></g>
+<text x="96" y="560" class="tx">Groups by alertname,</text>
+<text x="96" y="576" class="tx">namespace, service;</text>
+<text x="96" y="592" class="tx">send_resolved: true</text>
+<g opacity="1"><rect x="63.0" y="605" width="150" height="18" rx="9" fill="#fef3c7"/><text x="138.0" y="618" class="chip" fill="#92400e">Bearer token file</text></g>
+<g filter="url(#sh)">
+<rect x="320" y="508" width="240" height="124" rx="12" fill="#fff" stroke="#0ea5e9" stroke-width="2"/>
+<rect x="320" y="508" width="240" height="28" rx="12" fill="#0ea5e9"/><rect x="320" y="522" width="240" height="14" fill="#0ea5e9"/>
+<text x="440.0" y="527" class="ct" text-anchor="middle">Webhook receiver</text>
+</g>
+<g transform="translate(334,548)" fill="none" stroke="#0ea5e9" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="16" r="7"/><path d="M17 16 H34 M28 16 V22 M33 16 V21"/></g>
+<text x="380" y="560" class="mono">POST /api/v1/alertmanager</text>
+<text x="380" y="576" class="tx">bearer token, constant time</text>
+<text x="380" y="592" class="tx">dedupe: fingerprint+startsAt</text>
+<g opacity="1"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="1;0" keyTimes="0;0.18"/><rect x="355.0" y="605" width="170" height="18" rx="9" fill="#f3f4f6"/><text x="440.0" y="618" class="chip" fill="#374151">waiting</text></g>
+<g opacity="0"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.18;0.83"/><rect x="355.0" y="605" width="170" height="18" rx="9" fill="#e0f2fe"/><text x="440.0" y="618" class="chip" fill="#075985">200: new 1, dup 0</text></g>
+<g opacity="0"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="0;1" keyTimes="0;0.83"/><rect x="355.0" y="605" width="170" height="18" rx="9" fill="#e0f2fe"/><text x="440.0" y="618" class="chip" fill="#075985">200: resolved 1</text></g>
+<g filter="url(#sh)">
+<rect x="632" y="508" width="240" height="124" rx="12" fill="#fff" stroke="#dc2626" stroke-width="2"/>
+<rect x="632" y="508" width="240" height="28" rx="12" fill="#dc2626"/><rect x="632" y="522" width="240" height="14" fill="#dc2626"/>
+<text x="752.0" y="527" class="ct" text-anchor="middle">Incident + timeline</text>
+</g>
+<g transform="translate(646,548)" fill="none" stroke="#dc2626" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 28 V17 A11 11 0 0 1 29 17 V28 Z"/><path d="M3 32 H33 M18 1 V5 M4 7 L7 10 M32 7 L29 10"/></g>
+<text x="692" y="560" class="tx">One open incident per</text>
+<text x="692" y="576" class="tx">label group; severity</text>
+<text x="692" y="592" class="tx">label maps to SEV1-SEV4</text>
+<g opacity="1"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="1;0" keyTimes="0;0.26"/><rect x="667.0" y="605" width="170" height="18" rx="9" fill="#f3f4f6"/><text x="752.0" y="618" class="chip" fill="#374151">no open incident</text></g>
+<g opacity="0"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.26;0.36"/><rect x="667.0" y="605" width="170" height="18" rx="9" fill="#fee2e2"/><text x="752.0" y="618" class="chip" fill="#b91c1c">TRIGGERED</text></g>
+<g opacity="0"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.36;0.7"/><rect x="667.0" y="605" width="170" height="18" rx="9" fill="#fef3c7"/><text x="752.0" y="618" class="chip" fill="#92400e">ACKNOWLEDGED</text></g>
+<g opacity="0"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.7;0.83"/><rect x="667.0" y="605" width="170" height="18" rx="9" fill="#dbeafe"/><text x="752.0" y="618" class="chip" fill="#1d4ed8">MITIGATED</text></g>
+<g opacity="0"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="0;1" keyTimes="0;0.83"/><rect x="667.0" y="605" width="170" height="18" rx="9" fill="#dcfce7"/><text x="752.0" y="618" class="chip" fill="#15803d">RESOLVED</text></g>
+<g filter="url(#sh)">
+<rect x="632" y="328" width="240" height="124" rx="12" fill="#fff" stroke="#7c3aed" stroke-width="2"/>
+<rect x="632" y="328" width="240" height="28" rx="12" fill="#7c3aed"/><rect x="632" y="342" width="240" height="14" fill="#7c3aed"/>
+<text x="752.0" y="347" class="ct" text-anchor="middle">Runbook engine</text>
+</g>
+<g transform="translate(646,368)" fill="none" stroke="#7c3aed" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 3 H24 L32 11 V33 H4 Z"/><path d="M24 3 V11 H32 M10 17 H26 M10 23 H26 M10 29 H20"/></g>
+<text x="692" y="380" class="tx">YAML runbooks matched on</text>
+<text x="692" y="396" class="tx">labels + severity; params</text>
+<text x="692" y="412" class="mono">{{ labels.x }} only</text>
+<g opacity="1"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="1;0" keyTimes="0;0.41"/><rect x="657.0" y="425" width="190" height="18" rx="9" fill="#f3f4f6"/><text x="752.0" y="438" class="chip" fill="#374151">no match yet</text></g>
+<g opacity="0"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="0;1" keyTimes="0;0.41"/><rect x="657.0" y="425" width="190" height="18" rx="9" fill="#ede9fe"/><text x="752.0" y="438" class="chip" fill="#5b21b6">flaky-app-high-error-rate</text></g>
+<g filter="url(#sh)">
+<rect x="320" y="328" width="240" height="124" rx="12" fill="#fff" stroke="#16a34a" stroke-width="2"/>
+<rect x="320" y="328" width="240" height="28" rx="12" fill="#16a34a"/><rect x="320" y="342" width="240" height="14" fill="#16a34a"/>
+<text x="440.0" y="347" class="ct" text-anchor="middle">Guardrails (every step)</text>
+</g>
+<circle cx="340" cy="370" r="6" fill="#fff" stroke="#9ca3af" stroke-width="1.5"/>
+<g opacity="0"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.48;0.97"/><circle cx="340" cy="370" r="6.5" fill="#16a34a"/><path d="M337 370 L339 372.5 L343.5 367" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></g>
+<text x="354" y="374" class="tx">valid params + allowlist</text>
+<circle cx="340" cy="386" r="6" fill="#fff" stroke="#9ca3af" stroke-width="1.5"/>
+<g opacity="0"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.496;0.97"/><circle cx="340" cy="386" r="6.5" fill="#16a34a"/><path d="M337 386 L339 388.5 L343.5 383" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></g>
+<text x="354" y="390" class="tx">approval if the step needs it</text>
+<circle cx="340" cy="402" r="6" fill="#fff" stroke="#9ca3af" stroke-width="1.5"/>
+<g opacity="0"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.512;0.97"/><circle cx="340" cy="402" r="6.5" fill="#16a34a"/><path d="M337 402 L339 404.5 L343.5 399" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></g>
+<text x="354" y="406" class="tx">cooldown 300s, 3 per hour</text>
+<circle cx="340" cy="418" r="6" fill="#fff" stroke="#9ca3af" stroke-width="1.5"/>
+<g opacity="0"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.528;0.97"/><circle cx="340" cy="418" r="6.5" fill="#16a34a"/><path d="M337 418 L339 420.5 L343.5 415" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></g>
+<text x="354" y="422" class="tx">blast radius: max 2 targets</text>
+<circle cx="340" cy="434" r="6" fill="#fff" stroke="#9ca3af" stroke-width="1.5"/>
+<g opacity="0"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.544;0.97"/><circle cx="340" cy="434" r="6.5" fill="#16a34a"/><path d="M337 434 L339 436.5 L343.5 431" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></g>
+<text x="354" y="438" class="tx">dry run (default) or live</text>
+<g filter="url(#sh)">
+<rect x="320" y="148" width="240" height="124" rx="12" fill="#fff" stroke="#0d9488" stroke-width="2"/>
+<rect x="320" y="148" width="240" height="28" rx="12" fill="#0d9488"/><rect x="320" y="162" width="240" height="14" fill="#0d9488"/>
+<text x="440.0" y="167" class="ct" text-anchor="middle">Actions (plugins)</text>
+</g>
+<g transform="translate(334,188)" fill="none" stroke="#0d9488" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="17" r="15"/><path d="M14 10 L25 17 L14 24 Z"/></g>
+<text x="380" y="200" class="mono">http.request</text>
+<text x="380" y="216" class="mono">kubernetes.rollout_restart</text>
+<text x="380" y="232" class="mono">kubernetes.scale</text>
+<g opacity="1"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="1;0" keyTimes="0;0.61"/><rect x="345.0" y="245" width="190" height="18" rx="9" fill="#f3f4f6"/><text x="440.0" y="258" class="chip" fill="#374151">idle</text></g>
+<g opacity="0"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.61;0.665"/><rect x="345.0" y="245" width="190" height="18" rx="9" fill="#ccfbf1"/><text x="440.0" y="258" class="chip" fill="#115e59">running: POST /admin/reset</text></g>
+<g opacity="0"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.665;0.97"/><rect x="345.0" y="245" width="190" height="18" rx="9" fill="#dcfce7"/><text x="440.0" y="258" class="chip" fill="#15803d">succeeded</text></g>
+<g opacity="0"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="0;1" keyTimes="0;0.97"/><rect x="345.0" y="245" width="190" height="18" rx="9" fill="#f3f4f6"/><text x="440.0" y="258" class="chip" fill="#374151">idle</text></g>
+<g filter="url(#sh)">
+<rect x="632" y="196" width="240" height="76" rx="12" fill="#fff" stroke="#475569" stroke-width="2"/>
+<rect x="632" y="196" width="240" height="28" rx="12" fill="#475569"/><rect x="632" y="210" width="240" height="14" fill="#475569"/>
+<text x="752.0" y="215" class="ct" text-anchor="middle">Timeline rows (Postgres / SQLite)</text>
+</g>
+<text x="646" y="248" class="tx">latest event:</text>
+<text x="724" y="248" class="mono" style="font-weight:700;fill:#111827" opacity="1"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="1;0" keyTimes="0;0.26"/>waiting for an alert</text>
+<text x="724" y="248" class="mono" style="font-weight:700;fill:#111827" opacity="0"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.26;0.34"/>incident_created</text>
+<text x="724" y="248" class="mono" style="font-weight:700;fill:#111827" opacity="0"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.34;0.41"/>notification_sent</text>
+<text x="724" y="248" class="mono" style="font-weight:700;fill:#111827" opacity="0"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.41;0.61"/>runbook_matched</text>
+<text x="724" y="248" class="mono" style="font-weight:700;fill:#111827" opacity="0"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.61;0.66"/>action_started</text>
+<text x="724" y="248" class="mono" style="font-weight:700;fill:#111827" opacity="0"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.66;0.72"/>action_succeeded</text>
+<text x="724" y="248" class="mono" style="font-weight:700;fill:#111827" opacity="0"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.72;0.83"/>action_approved</text>
+<text x="724" y="248" class="mono" style="font-weight:700;fill:#111827" opacity="0"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.83;0.92"/>resolved</text>
+<text x="724" y="248" class="mono" style="font-weight:700;fill:#111827" opacity="0"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="0;1" keyTimes="0;0.92"/>postmortem_drafted</text>
+<text x="646" y="264" class="foot">every decision, even a refusal, is a row</text>
+<g filter="url(#sh)">
+<rect x="944" y="148" width="220" height="124" rx="12" fill="#fff" stroke="#2563eb" stroke-width="2"/>
+<rect x="944" y="148" width="220" height="28" rx="12" fill="#2563eb"/><rect x="944" y="162" width="220" height="14" fill="#2563eb"/>
+<text x="1054.0" y="167" class="ct" text-anchor="middle">Kubernetes API</text>
+</g>
+<g transform="translate(958,188)" fill="none" stroke="#2563eb" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="17" r="14"/><circle cx="18" cy="17" r="4"/><path d="M18 3 V13 M18 21 V31 M4 17 H14 M22 17 H32 M8 7 L15 14 M21 20 L28 27 M28 7 L21 14 M15 20 L8 27"/></g>
+<text x="1004" y="200" class="tx">Patches restartedAt</text>
+<text x="1004" y="216" class="tx">on the Deployment</text>
+<text x="1004" y="232" class="tx">(real in kind CI test)</text>
+<g opacity="1"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="1;0" keyTimes="0;0.72"/><rect x="969.0" y="245" width="170" height="18" rx="9" fill="#fef3c7"/><text x="1054.0" y="258" class="chip" fill="#92400e">needs approval</text></g>
+<g opacity="0"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.72;0.97"/><rect x="969.0" y="245" width="170" height="18" rx="9" fill="#dbeafe"/><text x="1054.0" y="258" class="chip" fill="#1d4ed8">rollout restarted</text></g>
+<g opacity="0"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="0;1" keyTimes="0;0.97"/><rect x="969.0" y="245" width="170" height="18" rx="9" fill="#fef3c7"/><text x="1054.0" y="258" class="chip" fill="#92400e">needs approval</text></g>
+<g filter="url(#sh)">
+<rect x="944" y="328" width="220" height="124" rx="12" fill="#fff" stroke="#475569" stroke-width="2"/>
+<rect x="944" y="328" width="220" height="28" rx="12" fill="#475569"/><rect x="944" y="342" width="220" height="14" fill="#475569"/>
+<text x="1054.0" y="347" class="ct" text-anchor="middle">Postmortem draft</text>
+</g>
+<g transform="translate(958,368)" fill="none" stroke="#475569" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2 H22 L30 10 V33 H4 Z"/><path d="M22 2 V10 H30 M9 16 H25 M9 21 H25 M9 26 H19"/></g>
+<text x="1004" y="380" class="tx">Markdown: impact,</text>
+<text x="1004" y="396" class="tx">MTTA, MTTR, actions,</text>
+<text x="1004" y="412" class="tx">full timeline</text>
+<g opacity="1"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="1;0" keyTimes="0;0.92"/><rect x="969.0" y="425" width="170" height="18" rx="9" fill="#f3f4f6"/><text x="1054.0" y="438" class="chip" fill="#374151">not yet</text></g>
+<g opacity="0"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="0;1" keyTimes="0;0.92"/><rect x="969.0" y="425" width="170" height="18" rx="9" fill="#dcfce7"/><text x="1054.0" y="438" class="chip" fill="#15803d">drafted on resolve</text></g>
+<g filter="url(#sh)">
+<rect x="944" y="508" width="220" height="124" rx="12" fill="#fff" stroke="#db2777" stroke-width="2"/>
+<rect x="944" y="508" width="220" height="28" rx="12" fill="#db2777"/><rect x="944" y="522" width="220" height="14" fill="#db2777"/>
+<text x="1054.0" y="527" class="ct" text-anchor="middle">Slack webhook</text>
+</g>
+<g transform="translate(958,548)" fill="none" stroke="#db2777" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4 H33 V24 H14 L7 31 V24 H3 Z"/><path d="M10 12 H26 M10 17 H21"/></g>
+<text x="1004" y="560" class="tx">Plain {"text"} POST;</text>
+<text x="1004" y="576" class="tx">429 / 5xx retried with</text>
+<text x="1004" y="592" class="tx">backoff and jitter</text>
+<g opacity="1"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="1;0" keyTimes="0;0.31"/><rect x="969.0" y="605" width="170" height="18" rx="9" fill="#f3f4f6"/><text x="1054.0" y="618" class="chip" fill="#374151">quiet</text></g>
+<g opacity="0"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.31;0.345"/><rect x="969.0" y="605" width="170" height="18" rx="9" fill="#fee2e2"/><text x="1054.0" y="618" class="chip" fill="#b91c1c">try 1: HTTP 503</text></g>
+<g opacity="0"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.345;0.95"/><rect x="969.0" y="605" width="170" height="18" rx="9" fill="#dcfce7"/><text x="1054.0" y="618" class="chip" fill="#15803d">try 2: HTTP 200</text></g>
+<g opacity="0"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="0;1" keyTimes="0;0.95"/><rect x="969.0" y="605" width="170" height="18" rx="9" fill="#f3f4f6"/><text x="1054.0" y="618" class="chip" fill="#374151">quiet</text></g>
+<path id="p1a" class="alert" d="M138.0 272 V326" marker-end="url(#mA)"/>
+<path id="p1b" class="alert" d="M138.0 452 V506" marker-end="url(#mA)"/>
+<path id="p2" class="alert" d="M240 570 H318" marker-end="url(#mA)"/>
+<path id="p3" class="int" d="M560 570 H630" marker-end="url(#mI)"/>
+<path id="p4" class="alert" d="M872 570 H942" marker-end="url(#mA)"/>
+<path id="p5" class="int" d="M752.0 508 V454" marker-end="url(#mI)"/>
+<path id="p6" class="int" d="M632 390 H562" marker-end="url(#mI)"/>
+<path id="p7a" class="fix" d="M440.0 328 V274" marker-end="url(#mF)"/>
+<path id="p7b" class="fix" d="M320 232 H242" marker-end="url(#mF)"/>
+<path id="p7c" class="fix" d="M560 168 H942" marker-end="url(#mF)"/>
+<path id="p8" class="res" d="M76 632 V668 Q76 676 84 676 H732.0 Q740.0 676 740.0 668 V634" marker-end="url(#mR)"/>
+<path id="p9" class="res" d="M872 524 C 904 524, 930 500, 958 454" marker-end="url(#mR)"/>
+<path class="blk" d="M320 420 H294" marker-end="url(#mB)"/>
+<g transform="translate(280,420)"><circle r="11" fill="#fff" stroke="#ea580c" stroke-width="2.2"/><path d="M-4.5 -4.5 L4.5 4.5 M4.5 -4.5 L-4.5 4.5" stroke="#ea580c" stroke-width="2.4" stroke-linecap="round"/></g>
+<text x="280" y="450" class="lbl" text-anchor="middle" style="fill:#c2410c">blocked,</text>
+<text x="280" y="464" class="lbl" text-anchor="middle" style="fill:#c2410c">logged,</text>
+<text x="280" y="478" class="lbl" text-anchor="middle" style="fill:#c2410c">runbook</text>
+<text x="280" y="492" class="lbl" text-anchor="middle" style="fill:#c2410c">halts</text>
+<g opacity="0"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.48;0.57"/><circle cx="280" cy="420" r="15" fill="none" stroke="#ea580c" stroke-width="2"/></g>
+<g><circle cx="112.0" cy="300" r="13" class="badge"/><text x="112.0" y="300" class="bt">1</text></g>
+<text x="150.0" y="304" class="lbl" text-anchor="start">5xx &gt; 20%</text>
+<text x="150.0" y="484" class="lbl" text-anchor="start">fires after 15s</text>
+<g><circle cx="280" cy="546" r="13" class="badge"/><text x="280" y="546" class="bt">2</text></g>
+<text x="280" y="594" class="lbl" text-anchor="middle">webhook</text>
+<text x="280" y="608" class="lbl" text-anchor="middle">+ token</text>
+<g><circle cx="596" cy="546" r="13" class="badge"/><text x="596" y="546" class="bt">3</text></g>
+<text x="596" y="594" class="lbl" text-anchor="middle">group by</text>
+<text x="596" y="608" class="lbl" text-anchor="middle">labels</text>
+<g><circle cx="908" cy="546" r="13" class="badge"/><text x="908" y="546" class="bt">4</text></g>
+<text x="908" y="594" class="lbl" text-anchor="middle">notify</text>
+<text x="908" y="608" class="lbl" text-anchor="middle">+ retry</text>
+<g><circle cx="726.0" cy="480" r="13" class="badge"/><text x="726.0" y="480" class="bt">5</text></g>
+<text x="764.0" y="476" class="lbl" text-anchor="start">match</text>
+<text x="764.0" y="490" class="lbl" text-anchor="start">runbooks</text>
+<g><circle cx="596" cy="366" r="13" class="badge"/><text x="596" y="366" class="bt">6</text></g>
+<text x="596" y="414" class="lbl" text-anchor="middle">check</text>
+<text x="596" y="428" class="lbl" text-anchor="middle">each step</text>
+<g><circle cx="414.0" cy="300" r="13" class="badge"/><text x="414.0" y="300" class="bt">7</text></g>
+<text x="452.0" y="304" class="lbl" text-anchor="start">allowed</text>
+<text x="280" y="206" class="lbl" text-anchor="middle">HTTP POST</text>
+<text x="280" y="220" class="lbl" text-anchor="middle">/admin/reset</text>
+<text x="752" y="158" class="lbl" text-anchor="middle">rollout restart, after a human approves</text>
+<g><circle cx="290" cy="656" r="13" class="badge"/><text x="290" y="656" class="bt">8</text></g>
+<text x="310" y="661" class="lbl" text-anchor="start">alert resolved: incident resolves itself, impact window recorded</text>
+<g><circle cx="900" cy="474" r="13" class="badge"/><text x="900" y="474" class="bt">9</text></g>
+<circle r="9" fill="url(#gA)" opacity="1"><animateMotion dur="14s" repeatCount="indefinite" calcMode="linear" keyPoints="0;0;1;1" keyTimes="0;0.0001;0.045;1"><mpath href="#p1a"/></animateMotion><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="1;0" keyTimes="0;0.045"/></circle>
+<circle r="9" fill="url(#gA)" opacity="0"><animateMotion dur="14s" repeatCount="indefinite" calcMode="linear" keyPoints="0;0;1;1" keyTimes="0;0.055;0.1;1"><mpath href="#p1b"/></animateMotion><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.055;0.1"/></circle>
+<circle r="9" fill="url(#gA)" opacity="0"><animateMotion dur="14s" repeatCount="indefinite" calcMode="linear" keyPoints="0;0;1;1" keyTimes="0;0.11;0.18;1"><mpath href="#p2"/></animateMotion><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.11;0.18"/></circle>
+<circle r="9" fill="url(#gI)" opacity="0"><animateMotion dur="14s" repeatCount="indefinite" calcMode="linear" keyPoints="0;0;1;1" keyTimes="0;0.19;0.26;1"><mpath href="#p3"/></animateMotion><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.19;0.26"/></circle>
+<circle r="9" fill="url(#gA)" opacity="0"><animateMotion dur="14s" repeatCount="indefinite" calcMode="linear" keyPoints="0;0;1;1" keyTimes="0;0.27;0.31;1"><mpath href="#p4"/></animateMotion><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.27;0.31"/></circle>
+<circle r="9" fill="url(#gI)" opacity="0"><animateMotion dur="14s" repeatCount="indefinite" calcMode="linear" keyPoints="0;0;1;1" keyTimes="0;0.35;0.41;1"><mpath href="#p5"/></animateMotion><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.35;0.41"/></circle>
+<circle r="9" fill="url(#gI)" opacity="0"><animateMotion dur="14s" repeatCount="indefinite" calcMode="linear" keyPoints="0;0;1;1" keyTimes="0;0.42;0.48;1"><mpath href="#p6"/></animateMotion><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.42;0.48"/></circle>
+<circle r="9" fill="url(#gF)" opacity="0"><animateMotion dur="14s" repeatCount="indefinite" calcMode="linear" keyPoints="0;0;1;1" keyTimes="0;0.57;0.61;1"><mpath href="#p7a"/></animateMotion><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.57;0.61"/></circle>
+<circle r="9" fill="url(#gF)" opacity="0"><animateMotion dur="14s" repeatCount="indefinite" calcMode="linear" keyPoints="0;0;1;1" keyTimes="0;0.62;0.66;1"><mpath href="#p7b"/></animateMotion><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.62;0.66"/></circle>
+<circle r="9" fill="url(#gF)" opacity="0"><animateMotion dur="14s" repeatCount="indefinite" calcMode="linear" keyPoints="0;0;1;1" keyTimes="0;0.665;0.72;1"><mpath href="#p7c"/></animateMotion><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.665;0.72"/></circle>
+<circle r="9" fill="url(#gR)" opacity="0"><animateMotion dur="14s" repeatCount="indefinite" calcMode="linear" keyPoints="0;0;1;1" keyTimes="0;0.74;0.83;1"><mpath href="#p8"/></animateMotion><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.74;0.83"/></circle>
+<circle r="9" fill="url(#gR)" opacity="0"><animateMotion dur="14s" repeatCount="indefinite" calcMode="linear" keyPoints="0;0;1;1" keyTimes="0;0.85;0.92;1"><mpath href="#p9"/></animateMotion><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.85;0.92"/></circle>
+<rect x="33" y="325" width="210" height="130" rx="14" fill="none" stroke="#f59e0b" stroke-width="3" opacity="0"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="linear" values="0;0;0.95;0;0" keyTimes="0;0.033;0.053;0.105;1"/></rect>
+<rect x="33" y="505" width="210" height="130" rx="14" fill="none" stroke="#f59e0b" stroke-width="3" opacity="0"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="linear" values="0;0;0.95;0;0" keyTimes="0;0.088;0.108;0.16;1"/></rect>
+<rect x="317" y="505" width="246" height="130" rx="14" fill="none" stroke="#0ea5e9" stroke-width="3" opacity="0"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="linear" values="0;0;0.95;0;0" keyTimes="0;0.168;0.188;0.24;1"/></rect>
+<rect x="629" y="505" width="246" height="130" rx="14" fill="none" stroke="#dc2626" stroke-width="3" opacity="0"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="linear" values="0;0;0.95;0;0" keyTimes="0;0.248;0.268;0.32;1"/></rect>
+<rect x="941" y="505" width="226" height="130" rx="14" fill="none" stroke="#db2777" stroke-width="3" opacity="0"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="linear" values="0;0;0.95;0;0" keyTimes="0;0.298;0.318;0.37;1"/></rect>
+<rect x="629" y="325" width="246" height="130" rx="14" fill="none" stroke="#7c3aed" stroke-width="3" opacity="0"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="linear" values="0;0;0.95;0;0" keyTimes="0;0.398;0.418;0.47;1"/></rect>
+<rect x="317" y="325" width="246" height="130" rx="14" fill="none" stroke="#16a34a" stroke-width="3" opacity="0"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="linear" values="0;0;0.95;0;0" keyTimes="0;0.468;0.488;0.54;1"/></rect>
+<rect x="317" y="145" width="246" height="130" rx="14" fill="none" stroke="#0d9488" stroke-width="3" opacity="0"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="linear" values="0;0;0.95;0;0" keyTimes="0;0.598;0.618;0.67;1"/></rect>
+<rect x="33" y="145" width="210" height="130" rx="14" fill="none" stroke="#6366f1" stroke-width="3" opacity="0"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="linear" values="0;0;0.95;0;0" keyTimes="0;0.648;0.668;0.72;1"/></rect>
+<rect x="941" y="145" width="226" height="130" rx="14" fill="none" stroke="#2563eb" stroke-width="3" opacity="0"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="linear" values="0;0;0.95;0;0" keyTimes="0;0.708;0.728;0.78;1"/></rect>
+<rect x="629" y="505" width="246" height="130" rx="14" fill="none" stroke="#2563eb" stroke-width="3" opacity="0"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="linear" values="0;0;0.95;0;0" keyTimes="0;0.818;0.838;0.89;1"/></rect>
+<rect x="941" y="325" width="226" height="130" rx="14" fill="none" stroke="#475569" stroke-width="3" opacity="0"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="linear" values="0;0;0.95;0;0" keyTimes="0;0.908;0.928;0.98;1"/></rect>
+<text x="40" y="730" style="font-size:13px;font-weight:700;fill:#111827">End to end</text>
+<line x1="60" y1="752" x2="1140" y2="752" stroke="#e5e7eb" stroke-width="6" stroke-linecap="round"/>
+<line x1="60" y1="752" x2="60" y2="752" stroke="#dc2626" stroke-width="6" stroke-linecap="round"><animate attributeName="x2" dur="14s" repeatCount="indefinite" calcMode="linear" values="60;195;330;465;600;735;870;1005;1140;1140" keyTimes="0;0.11;0.19;0.27;0.35;0.42;0.57;0.74;0.85;1"/></line>
+<circle cx="60" cy="752" r="13" fill="#d1d5db"/>
+<circle cx="60" cy="752" r="13" class="badge" opacity="1"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="1;0" keyTimes="0;0.985"/></circle>
+<circle cx="60" cy="752" r="18" fill="none" stroke="#dc2626" stroke-width="2" opacity="1"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="1;0" keyTimes="0;0.1"/></circle>
+<text x="60" y="752" class="bt">1</text>
+<text x="60" y="786" class="tl">Alert fires</text>
+<circle cx="195" cy="752" r="13" fill="#d1d5db"/>
+<circle cx="195" cy="752" r="13" class="badge" opacity="0"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.11;0.985"/></circle>
+<circle cx="195" cy="752" r="18" fill="none" stroke="#dc2626" stroke-width="2" opacity="0"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.11;0.18"/></circle>
+<text x="195" y="752" class="bt">2</text>
+<text x="195" y="786" class="tl">Webhook in</text>
+<circle cx="330" cy="752" r="13" fill="#d1d5db"/>
+<circle cx="330" cy="752" r="13" class="badge" opacity="0"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.19;0.985"/></circle>
+<circle cx="330" cy="752" r="18" fill="none" stroke="#dc2626" stroke-width="2" opacity="0"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.19;0.26"/></circle>
+<text x="330" y="752" class="bt">3</text>
+<text x="330" y="786" class="tl">Incident opened</text>
+<circle cx="465" cy="752" r="13" fill="#d1d5db"/>
+<circle cx="465" cy="752" r="13" class="badge" opacity="0"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.27;0.985"/></circle>
+<circle cx="465" cy="752" r="18" fill="none" stroke="#dc2626" stroke-width="2" opacity="0"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.27;0.31"/></circle>
+<text x="465" y="752" class="bt">4</text>
+<text x="465" y="786" class="tl">Slack page</text>
+<circle cx="600" cy="752" r="13" fill="#d1d5db"/>
+<circle cx="600" cy="752" r="13" class="badge" opacity="0"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.35;0.985"/></circle>
+<circle cx="600" cy="752" r="18" fill="none" stroke="#dc2626" stroke-width="2" opacity="0"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.35;0.41"/></circle>
+<text x="600" y="752" class="bt">5</text>
+<text x="600" y="786" class="tl">Runbook match</text>
+<circle cx="735" cy="752" r="13" fill="#d1d5db"/>
+<circle cx="735" cy="752" r="13" class="badge" opacity="0"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.42;0.985"/></circle>
+<circle cx="735" cy="752" r="18" fill="none" stroke="#dc2626" stroke-width="2" opacity="0"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.42;0.56"/></circle>
+<text x="735" y="752" class="bt">6</text>
+<text x="735" y="786" class="tl">Guardrails</text>
+<circle cx="870" cy="752" r="13" fill="#d1d5db"/>
+<circle cx="870" cy="752" r="13" class="badge" opacity="0"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.57;0.985"/></circle>
+<circle cx="870" cy="752" r="18" fill="none" stroke="#dc2626" stroke-width="2" opacity="0"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.57;0.72"/></circle>
+<text x="870" y="752" class="bt">7</text>
+<text x="870" y="786" class="tl">Action runs</text>
+<circle cx="1005" cy="752" r="13" fill="#d1d5db"/>
+<circle cx="1005" cy="752" r="13" class="badge" opacity="0"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.74;0.985"/></circle>
+<circle cx="1005" cy="752" r="18" fill="none" stroke="#dc2626" stroke-width="2" opacity="0"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.74;0.83"/></circle>
+<text x="1005" y="752" class="bt">8</text>
+<text x="1005" y="786" class="tl">Auto-resolve</text>
+<circle cx="1140" cy="752" r="13" fill="#d1d5db"/>
+<circle cx="1140" cy="752" r="13" class="badge" opacity="0"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.85;0.985"/></circle>
+<circle cx="1140" cy="752" r="18" fill="none" stroke="#dc2626" stroke-width="2" opacity="0"><animate attributeName="opacity" dur="14s" repeatCount="indefinite" calcMode="discrete" values="0;1;0" keyTimes="0;0.85;0.92"/></circle>
+<text x="1140" y="752" class="bt">9</text>
+<text x="1140" y="786" class="tl">Postmortem</text>
+<rect x="28" y="823" width="1144" height="32" rx="8" fill="#f9fafb" stroke="#e5e7eb"/>
+<line x1="44" y1="840" x2="80" y2="840" class="alert" marker-end="url(#mA)"/>
+<text x="90" y="844" class="lg">Alert flow</text>
+<line x1="192.0" y1="840" x2="228.0" y2="840" class="int" marker-end="url(#mI)"/>
+<text x="238.0" y="844" class="lg">Internal</text>
+<line x1="326.8" y1="840" x2="362.8" y2="840" class="fix" marker-end="url(#mF)"/>
+<text x="372.8" y="844" class="lg">Remediation</text>
+<line x1="481.4" y1="840" x2="517.4" y2="840" class="res" marker-end="url(#mR)"/>
+<text x="527.4" y="844" class="lg">Resolve flow</text>
+<line x1="642.5999999999999" y1="840" x2="678.5999999999999" y2="840" class="blk" marker-end="url(#mB)"/>
+<text x="688.5999999999999" y="844" class="lg">Blocked by a guardrail</text>
+<circle cx="875.8" cy="840" r="7" fill="url(#gA)"/><text x="889.8" y="844" class="lg">Live packet</text>
+<text x="1160" y="844" class="foot" text-anchor="end">Built from scratch with sample data</text>
+</svg>

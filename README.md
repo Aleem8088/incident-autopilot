@@ -7,6 +7,11 @@ incidents with a timeline, runs remediation from YAML runbooks behind a set of
 guardrails, pings a Slack-compatible webhook, and writes the first draft of the
 postmortem when the incident resolves.
 
+![How incident-autopilot works: animated data flow](docs/img/how-it-works.svg)
+
+Read the full write-up in [docs/blog.md](docs/blog.md). For sharing, there is a looping GIF at
+[docs/img/how-it-works.gif](docs/img/how-it-works.gif).
+
 I built it from scratch to work through the part of on-call that usually lives in
 people's heads: "the alert fired, what do we do, who did what, and when". Everything here
 runs against sample data: a deliberately flaky demo app and a fake Slack. It has not
